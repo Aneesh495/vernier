@@ -103,11 +103,40 @@
   (check-not-false (member "0000000000000003" crit-ids) "SlowDB must be on critical path")
   (check-false (member "0000000000000002" crit-ids) "FastCache must not be on critical path")
   
+  ;; Parallel time is wall time once, assigned to the critical branch.
+  (check-equal? (critical-path-result-critical-duration cp-res) 1000)
+  (check-equal? (map critical-segment-service-name
+                     (critical-path-result-segments cp-res))
+                '("gateway" "postgres" "gateway"))
+
   ;; Verify service attributions: postgres should dominate
   (define attrs (critical-path-result-attributions cp-res))
   (define pg-attr (findf (lambda (a) (string=? (service-attribution-service-name a) "postgres")) attrs))
   (check-not-false pg-attr)
   (check-true (> (service-attribution-percentage pg-attr) 50.0)))
+
+(test-case "Partially overlapping siblings retain exclusive time"
+  (define tid (make-trace-id))
+  (define root (make-span #:trace-id tid #:span-id "0000000000000001"
+                          #:name "Root" #:service-name "gateway"
+                          #:start-time 100 #:end-time 500))
+  (define early (make-span #:trace-id tid #:span-id "0000000000000002"
+                           #:parent-id "0000000000000001"
+                           #:name "Early" #:service-name "cache"
+                           #:start-time 120 #:end-time 250))
+  (define late (make-span #:trace-id tid #:span-id "0000000000000003"
+                          #:parent-id "0000000000000001"
+                          #:name "Late" #:service-name "db"
+                          #:start-time 200 #:end-time 420))
+  (define result (analyze-critical-path (make-trace (list root early late))))
+  (define (bounds seg)
+    (list (critical-segment-service-name seg)
+          (critical-segment-start-time seg)
+          (critical-segment-end-time seg)))
+  (check-equal? (map bounds (critical-path-result-segments result))
+                '(("gateway" 100 120) ("cache" 120 200)
+                  ("db" 200 420) ("gateway" 420 500)))
+  (check-equal? (critical-path-result-critical-duration result) 400))
 
 (test-case "Structural trace diffing"
   (define tid-a (make-trace-id))
