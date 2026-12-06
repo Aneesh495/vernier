@@ -41,9 +41,12 @@ test-python:
 
 test-c:
 	@echo "--> Compiling and Running C99 SDK Unit Tests..."
-	@$(CC) $(CFLAGS) vernier/sdk/c/vernier.c tests/unit/test_c_sdk.c -o /tmp/vernier_test_c_sdk
-	@/tmp/vernier_test_c_sdk
-	@rm -f /tmp/vernier_test_c_sdk
+	@set -eu; \
+	tmpdir=$$(mktemp -d "$${TMPDIR:-/tmp}/vernier-c-sdk.XXXXXX"); \
+	trap 'rm -rf "$$tmpdir"' EXIT; \
+	trap 'exit 1' HUP INT TERM; \
+	$(CC) $(CFLAGS) vernier/sdk/c/vernier.c tests/unit/test_c_sdk.c -o "$$tmpdir/test"; \
+	"$$tmpdir/test"
 
 server:
 	$(RACKET) vernier.rkt server --port 9876
@@ -55,6 +58,6 @@ bench:
 	$(RACKET) vernier.rkt benchmark --count 10000
 
 clean:
-	@rm -rf /tmp/vernier_* /tmp/test_c_sdk compiled/ .racket/
+	@rm -rf compiled/ .racket/
 	@find . -type d -name "compiled" -exec rm -rf {} +
 	@find . -type d -name "__pycache__" -exec rm -rf {} +
