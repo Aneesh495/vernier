@@ -68,7 +68,8 @@
               (sort (filter (lambda (s) (set-member? critical-sid-set (span-span-id s)))
                             (trace-record-spans tr))
                     < #:key span-start-time)]
-             [segments (decompose-critical-segments g root)]
+             [segments (disjoint-critical-segments (decompose-critical-segments g root)
+                                                   critical-sid-set)]
              [crit-dur (for/sum ([seg (in-list segments)]) (critical-segment-duration seg))]
              [attributions (compute-service-attributions segments total-dur)])
         (critical-path-result tid
@@ -100,8 +101,6 @@
 ;; Decomposes the critical path into contiguous non-overlapping segments
 ;; distinguishing between local compute time and downstream wait time.
 (define (decompose-critical-segments g root-span)
-  (define segments '())
-  
   (define (process-span s)
     (define sid (span-span-id s))
     (define svc (span-service-name s))
@@ -137,8 +136,68 @@
           (append prefix-seg child-segments suffix-seg))))
   
   (define raw-segments (process-span root-span))
-  ;; Clean and deduplicate contiguous segments
+  ;; Ignore zero-length intervals before resolving overlaps.
   (filter (lambda (seg) (> (critical-segment-duration seg) 0)) raw-segments))
+
+;; Keep the union of observed wall-clock intervals, not the sum of overlapping
+;; children. The selected critical branch owns shared time; an earlier segment
+;; wins overlaps within either priority tier. These intervals are half-open.
+(define (disjoint-critical-segments segments critical-ids)
+  (define (clip seg start end)
+    (struct-copy critical-segment seg
+                 [start-time start] [end-time end] [duration (- end start)]))
+
+  (define (start-before? a b)
+    (define a-start (critical-segment-start-time a))
+    (define b-start (critical-segment-start-time b))
+    (or (< a-start b-start)
+        (and (= a-start b-start)
+             (string<? (critical-segment-span-id a) (critical-segment-span-id b)))))
+
+  (define (own-time spans)
+    (let loop ([remaining (sort spans start-before?)] [end #f] [out '()])
+      (cond
+        [(null? remaining) (reverse out)]
+        [else
+         (define seg (car remaining))
+         (define start (critical-segment-start-time seg))
+         (define stop (critical-segment-end-time seg))
+         (define next-start (if end (max end start) start))
+         (if (< next-start stop)
+             (loop (cdr remaining) stop (cons (clip seg next-start stop) out))
+             (loop (cdr remaining) end out))])))
+
+  (define-values (critical other)
+    (partition (lambda (seg) (set-member? critical-ids (critical-segment-span-id seg)))
+               segments))
+  (define primary (own-time critical))
+  (define secondary (own-time other))
+
+  ;; Subtract sorted, disjoint primary intervals in a single pass. Keep both
+  ;; sides if a primary interval splits a secondary one.
+  (define exclusive-secondary
+    (let loop ([rest secondary] [higher primary] [out '()])
+      (cond
+        [(null? rest) out]
+        [(null? higher) (append rest out)]
+        [else
+         (define low (car rest))
+         (define high (car higher))
+         (define start (critical-segment-start-time low))
+         (define stop (critical-segment-end-time low))
+         (define high-start (critical-segment-start-time high))
+         (define high-stop (critical-segment-end-time high))
+         (cond
+           [(<= high-stop start) (loop rest (cdr higher) out)]
+           [(<= stop high-start) (loop (cdr rest) higher (cons low out))]
+           [else
+            (define next-out (if (< start high-start)
+                                 (cons (clip low start high-start) out)
+                                 out))
+            (if (< high-stop stop)
+                (loop (cons (clip low high-stop stop) (cdr rest)) (cdr higher) next-out)
+                (loop (cdr rest) higher next-out))])])))
+  (sort (append primary exclusive-secondary) start-before?))
 
 ;; Computes percentage of critical path attributable to each service
 (define (compute-service-attributions segments total-duration)
