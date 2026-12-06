@@ -42,11 +42,11 @@ test-python:
 test-c:
 	@echo "--> Compiling and Running C99 SDK Unit Tests..."
 	@set -eu; \
-	tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/vernier-c-sdk.XXXXXX"); \
-	trap 'rm -rf "$tmpdir"' EXIT; \
+	tmpdir=$$(mktemp -d "$${TMPDIR:-/tmp}/vernier-c-sdk.XXXXXX"); \
+	trap 'rm -rf "$$tmpdir"' EXIT; \
 	trap 'exit 1' HUP INT TERM; \
-	$(CC) $(CFLAGS) vernier/sdk/c/vernier.c tests/unit/test_c_sdk.c -o "$tmpdir/test"; \
-	"$tmpdir/test"
+	$(CC) $(CFLAGS) vernier/sdk/c/vernier.c tests/unit/test_c_sdk.c -o "$$tmpdir/test"; \
+	"$$tmpdir/test"
 
 server:
 	$(RACKET) vernier.rkt server --port 9876
