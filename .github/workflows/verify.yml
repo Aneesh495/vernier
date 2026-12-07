@@ -1,0 +1,33 @@
+name: Vernier verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Racket
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends racket
+      - name: Run Racket and SDK test suites
+        run: make test
+      - name: Smoke-test an installed source archive
+        shell: bash
+        run: |
+          src="$(mktemp -d)"
+          git archive HEAD | tar -x -C "$src"
+          export PLTUSERHOME="$(mktemp -d)"
+          raco pkg install --scope user --copy --batch --no-setup --deps fail --name vernier "$src"
+          cd "$RUNNER_TEMP"
+          racket -l vernier/vernier -- --help | grep -F 'Usage: vernier <command>'
