@@ -167,7 +167,8 @@
 
 ;; Main CLI dispatcher
 (define (run-cli args)
-  (if (null? args)
+  (if (or (null? args)
+          (and (null? (cdr args)) (member (car args) '("-h" "--help" "help"))))
       (begin
         (print-banner)
         (displayln "Usage: vernier <command> [options]")
