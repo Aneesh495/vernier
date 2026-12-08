@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
+import math
 import queue
 import secrets
 import threading
@@ -114,6 +115,16 @@ class VernierTracer:
         flush_interval_sec: float = 1.0,
         disabled: bool = False
     ) -> None:
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
+        if (
+            isinstance(flush_interval_sec, bool)
+            or not isinstance(flush_interval_sec, (int, float))
+            or not math.isfinite(flush_interval_sec)
+            or flush_interval_sec <= 0
+        ):
+            raise ValueError("flush_interval_sec must be finite and positive")
+
         self.service_name = service_name
         self.endpoint = endpoint.rstrip("/")
         self.batch_size = batch_size
