@@ -237,9 +237,17 @@ class VernierTracer:
         if not val or not isinstance(val, str):
             return None, None
         parts = val.strip().split("-")
-        if len(parts) >= 4 and len(parts[1]) == 32 and len(parts[2]) == 16:
-            return parts[1], parts[2]
-        return None, None
+        if len(parts) < 4:
+            return None, None
+        version, trace_id, parent_id, flags = parts[:4]
+        for field, width in ((version, 2), (trace_id, 32), (parent_id, 16), (flags, 2)):
+            if len(field) != width or any(c not in "0123456789abcdef" for c in field):
+                return None, None
+        if version == "ff" or (version == "00" and len(parts) != 4):
+            return None, None
+        if trace_id == "0" * 32 or parent_id == "0" * 16:
+            return None, None
+        return trace_id, parent_id
 
     def flush(self, timeout_sec: float = 3.0) -> None:
         """Flushes all queued spans synchronously to the collector."""
