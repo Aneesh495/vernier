@@ -62,6 +62,26 @@ class TestVernierPythonSDK(unittest.TestCase):
         self.assertEqual(tid, s.trace_id)
         self.assertEqual(pid, s.span_id)
 
+    def test_w3c_invalid_v00_context_is_ignored(self):
+        trace, parent = "1" * 32, "2" * 16
+        for header in (
+            f"00-{'0' * 32}-{parent}-01",
+            f"00-{trace}-{'0' * 16}-01",
+            f"00-{'g' * 32}-{parent}-01",
+            f"00-{trace}-{parent}-0z",
+            f"00-{trace}-{parent}-01-extra",
+            f"ff-{trace}-{parent}-01",
+        ):
+            with self.subTest(header=header):
+                self.assertEqual(self.tracer.extract_w3c({"traceparent": header}), (None, None))
+
+    def test_w3c_future_version_reads_known_fields(self):
+        trace, parent = "1" * 32, "2" * 16
+        self.assertEqual(
+            self.tracer.extract_w3c({"Traceparent": f"01-{trace}-{parent}-00-extra"}),
+            (trace, parent),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
