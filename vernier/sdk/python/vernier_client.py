@@ -181,7 +181,9 @@ class VernierTracer:
         status_code: Optional[str] = None,
         status_message: str = ""
     ) -> None:
-        """Completes span and enqueues for export."""
+        """Completes and enqueues a span only the first time."""
+        if span.end_time != 0:
+            return
         now_ns = _current_time_nanos()
         span.end_time = now_ns
         span.duration = max(0, now_ns - span.start_time)
