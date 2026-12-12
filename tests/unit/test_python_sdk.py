@@ -3,6 +3,7 @@ Unit test suite for Vernier Python client SDK.
 """
 
 import unittest
+from unittest.mock import patch
 from vernier.sdk.python.vernier_client import VernierTracer, Span
 
 
@@ -31,6 +32,25 @@ class TestVernierPythonSDK(unittest.TestCase):
         d = s.to_dict()
         self.assertEqual(d["name"], "charge_card")
         self.assertEqual(d["status_code"], "ok")
+
+    def test_finishing_twice_keeps_first_timestamp_and_exports_once(self):
+        # Turn on queuing without starting the background worker or a network call.
+        self.tracer.disabled = False
+        self.addCleanup(setattr, self.tracer, "disabled", True)
+        send = patch.object(self.tracer, "_send_batch")
+        send.start()
+        self.addCleanup(send.stop)
+        with patch("vernier.sdk.python.vernier_client._current_time_nanos",
+                   side_effect=[100, 130, 180]):
+            item = self.tracer.start_span("once")
+            self.tracer.finish_span(item, "ERROR", "first result")
+            self.tracer.finish_span(item, "OK", "ignored")
+        self.assertEqual(item.end_time, 130)
+        self.assertEqual(item.duration, 30)
+        self.assertEqual(item.status_code, "ERROR")
+        self.assertEqual(item.status_message, "first result")
+        self.assertEqual(self.tracer._queue.qsize(), 1)
+        self.assertIs(self.tracer._queue.get_nowait(), item)
 
     def test_nested_span_context_propagation(self):
         with self.tracer.span("root_checkout") as root:
