@@ -2,6 +2,7 @@
 Unit test suite for Vernier Python client SDK.
 """
 
+import json
 import unittest
 from unittest.mock import patch
 from vernier.sdk.python.vernier_client import VernierTracer, Span
@@ -51,6 +52,29 @@ class TestVernierPythonSDK(unittest.TestCase):
         self.assertEqual(item.status_message, "first result")
         self.assertEqual(self.tracer._queue.qsize(), 1)
         self.assertIs(self.tracer._queue.get_nowait(), item)
+
+    def test_flush_keeps_valid_spans_when_attributes_cannot_be_encoded(self):
+        self.tracer.disabled = False
+        self.addCleanup(setattr, self.tracer, "disabled", True)
+        with self.tracer.span("first", attributes={"count": 2}):
+            pass
+        with self.tracer.span("not-json", attributes={"value": object()}):
+            pass
+        with self.tracer.span("not-finite", attributes={"value": float("nan")}):
+            pass
+        with self.tracer.span("last"):
+            pass
+
+        with patch("vernier.sdk.python.vernier_client.urllib.request.urlopen") as request:
+            request.return_value.__enter__.return_value.status = 202
+            with self.assertLogs("vernier", level="WARNING") as warnings:
+                self.tracer.flush()
+            self.assertEqual(len(warnings.output), 1)
+            self.assertIn("2 Vernier spans", warnings.output[0])
+            self.assertEqual(request.call_count, 1)
+            payload = json.loads(request.call_args.args[0].data)
+        self.assertEqual([span["name"] for span in payload], ["first", "last"])
+        self.assertEqual(payload[0]["attributes"]["count"], 2)
 
     def test_nested_span_context_propagation(self):
         with self.tracer.span("root_checkout") as root:
