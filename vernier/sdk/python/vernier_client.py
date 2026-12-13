@@ -293,7 +293,18 @@ class VernierTracer:
     def _send_batch(self, batch: List[Span]) -> bool:
         """Transmits JSON batch of spans to Vernier server endpoint."""
         url = f"{self.endpoint}/api/v1/spans"
-        payload = json.dumps([s.to_dict() for s in batch]).encode("utf-8")
+        records = []
+        dropped = 0
+        for span in batch:
+            try:
+                records.append(json.dumps(span.to_dict(), allow_nan=False))
+            except (TypeError, ValueError):
+                dropped += 1
+        if dropped:
+            logger.warning("Dropped %d Vernier spans that could not be encoded as JSON.", dropped)
+        if not records:
+            return False
+        payload = ("[" + ",".join(records) + "]").encode("utf-8")
         req = urllib.request.Request(
             url,
             data=payload,
