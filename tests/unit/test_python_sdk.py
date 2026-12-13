@@ -76,6 +76,28 @@ class TestVernierPythonSDK(unittest.TestCase):
         self.assertEqual([span["name"] for span in payload], ["first", "last"])
         self.assertEqual(payload[0]["attributes"]["count"], 2)
 
+    def test_flush_passes_the_caller_timeout_to_the_collector(self):
+        self.tracer.disabled = False
+        self.tracer.finish_span(self.tracer.start_span("bounded"))
+        with patch("vernier.sdk.python.vernier_client.urllib.request.urlopen") as request:
+            request.return_value.__enter__.return_value.status = 202
+            self.tracer.flush(timeout_sec=0.125)
+            self.assertEqual(request.call_args.kwargs["timeout"], 0.125)
+            self.assertEqual(json.loads(request.call_args.args[0].data)[0]["name"], "bounded")
+
+    def test_invalid_flush_timeout_leaves_queued_spans_available(self):
+        self.tracer.disabled = False
+        self.tracer.finish_span(self.tracer.start_span("kept"))
+        with patch("vernier.sdk.python.vernier_client.urllib.request.urlopen") as request:
+            request.return_value.__enter__.return_value.status = 202
+            for invalid in (False, None, 0, -1, float("nan"), float("inf")):
+                with self.subTest(timeout=invalid), self.assertRaisesRegex(ValueError, "timeout_sec"):
+                    self.tracer.flush(timeout_sec=invalid)
+            request.assert_not_called()
+            self.tracer.flush()
+            self.assertEqual(request.call_args.kwargs["timeout"], 3.0)
+            self.assertEqual(json.loads(request.call_args.args[0].data)[0]["name"], "kept")
+
     def test_nested_span_context_propagation(self):
         with self.tracer.span("root_checkout") as root:
             self.assertIsNone(root.parent_id)
