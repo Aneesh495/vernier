@@ -252,7 +252,14 @@ class VernierTracer:
         return trace_id, parent_id
 
     def flush(self, timeout_sec: float = 3.0) -> None:
-        """Flushes all queued spans synchronously to the collector."""
+        """Sends queued spans synchronously with the caller's HTTP socket timeout."""
+        if (
+            isinstance(timeout_sec, bool)
+            or not isinstance(timeout_sec, (int, float))
+            or not math.isfinite(timeout_sec)
+            or timeout_sec <= 0
+        ):
+            raise ValueError("timeout_sec must be finite and positive")
         batch: List[Span] = []
         while not self._queue.empty():
             try:
@@ -260,7 +267,7 @@ class VernierTracer:
             except queue.Empty:
                 break
         if batch:
-            self._send_batch(batch)
+            self._send_batch(batch, timeout_sec=timeout_sec)
 
     def close(self) -> None:
         """Shuts down background export thread."""
@@ -290,7 +297,7 @@ class VernierTracer:
         if batch:
             self._send_batch(batch)
 
-    def _send_batch(self, batch: List[Span]) -> bool:
+    def _send_batch(self, batch: List[Span], *, timeout_sec: float = 5.0) -> bool:
         """Transmits JSON batch of spans to Vernier server endpoint."""
         url = f"{self.endpoint}/api/v1/spans"
         records = []
@@ -315,7 +322,7 @@ class VernierTracer:
             method="POST"
         )
         try:
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
                 return resp.status in (200, 202)
         except (urllib.error.URLError, OSError) as exc:
             logger.debug("Failed to send trace batch to %s: %s", url, exc)
