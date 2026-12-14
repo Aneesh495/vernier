@@ -128,6 +128,15 @@ class TestVernierPythonSDK(unittest.TestCase):
         self.assertEqual(tid, s.trace_id)
         self.assertEqual(pid, s.span_id)
 
+    def test_w3c_header_name_is_case_insensitive(self):
+        trace, parent = "1" * 32, "2" * 16
+        for key in ("traceparent", "Traceparent", "TraceParent", "TRACEPARENT"):
+            with self.subTest(header_name=key):
+                self.assertEqual(
+                    self.tracer.extract_w3c({key: f"00-{trace}-{parent}-01"}),
+                    (trace, parent),
+                )
+
     def test_w3c_invalid_v00_context_is_ignored(self):
         trace, parent = "1" * 32, "2" * 16
         for header in (

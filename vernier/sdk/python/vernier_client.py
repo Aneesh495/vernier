@@ -235,7 +235,10 @@ class VernierTracer:
         Extracts trace_id and parent_span_id from W3C traceparent header.
         Returns (trace_id, parent_id) or (None, None).
         """
-        val = carrier.get("traceparent") or carrier.get("Traceparent")
+        val = carrier.get("traceparent")
+        if not val:
+            val = next((value for name, value in carrier.items()
+                        if name.lower() == "traceparent" and value), None)
         if not val or not isinstance(val, str):
             return None, None
         parts = val.strip().split("-")
