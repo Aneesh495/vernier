@@ -228,6 +228,9 @@ class VernierTracer:
         """Injects W3C traceparent header into an HTTP headers dictionary."""
         target = span or self.get_current_span()
         if target:
+            for name in tuple(carrier):
+                if name != "traceparent" and name.lower() == "traceparent":
+                    del carrier[name]
             carrier["traceparent"] = f"00-{target.trace_id}-{target.span_id}-01"
 
     def extract_w3c(self, carrier: Dict[str, str]) -> Tuple[Optional[str], Optional[str]]:

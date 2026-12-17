@@ -117,6 +117,16 @@ class TestVernierPythonSDK(unittest.TestCase):
         self.assertEqual(s.status_message, "Insufficient balance")
         self.assertEqual(s.attributes["error.type"], "ValueError")
 
+    def test_traceparent_injection_replaces_stale_case_variants(self):
+        carrier = {"TraceParent": "stale", "TRACEPARENT": "also stale",
+                   "tracestate": "vendor=value", "Accept": "application/json"}
+        with self.tracer.span("outbound") as span:
+            self.tracer.inject_w3c(carrier)
+            self.assertEqual(carrier, {
+                "traceparent": f"00-{span.trace_id}-{span.span_id}-01",
+                "tracestate": "vendor=value", "Accept": "application/json",
+            })
+
     def test_w3c_traceparent_injection_and_extraction(self):
         carrier = {}
         with self.tracer.span("external_call") as s:
