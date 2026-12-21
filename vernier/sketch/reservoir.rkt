@@ -60,12 +60,13 @@
                   [count (add1 (decaying-reservoir-count res))]
                   [samples (vector-sort new-vec < #:key car)])]
     [else
-     ;; Reservoir is full; test against lowest priority (index 0)
-     (define min-p (car (vector-ref current-samples 0)))
-     (if (> priority min-p)
-         ;; Evict lowest priority element and insert new one in sorted position
+     ;; Lower exponential arrival times win; evict only the largest.
+     (define last-index (sub1 current-len))
+     (define max-p (car (vector-ref current-samples last-index)))
+     (if (< priority max-p)
+         ;; Replace the worst retained priority, then restore sorted order.
          (let* ([new-vec (vector-copy current-samples)]
-                [_ (vector-set! new-vec 0 (cons priority val))]
+                [_ (vector-set! new-vec last-index (cons priority val))]
                 [sorted (vector-sort new-vec < #:key car)])
            (struct-copy decaying-reservoir res
                         [count (add1 (decaying-reservoir-count res))]
