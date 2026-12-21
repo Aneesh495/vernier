@@ -59,6 +59,21 @@
   (define snap (reservoir-snapshot filled-res))
   (check-equal? (length snap) 50))
 
+(test-case "Decaying reservoir retains the lowest weighted arrival priorities"
+  (define (with-same-draw res value timestamp)
+    (parameterize ([current-pseudo-random-generator (make-pseudo-random-generator)])
+      (random-seed 123)
+      (reservoir-insert res value timestamp)))
+  (define start (make-decaying-reservoir 2 0.02 1000))
+  (define oldest (with-same-draw start 'oldest 1000))
+  (define full (with-same-draw oldest 'middle 1100))
+  (define updated (with-same-draw full 'newest 1200))
+  (define ignored (with-same-draw updated 'very-old 900))
+  (check-equal? (reservoir-snapshot updated) '(newest middle))
+  (check-equal? (reservoir-snapshot ignored) '(newest middle))
+  (check-equal? (decaying-reservoir-count ignored) 4)
+  (check-equal? (reservoir-size ignored) 2))
+
 (test-case "HyperLogLog cardinality estimation"
   (define hll (make-hyperloglog 10)) ;; 1024 registers
   (define populated-hll
