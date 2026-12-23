@@ -238,12 +238,13 @@ class VernierTracer:
         Extracts trace_id and parent_span_id from W3C traceparent header.
         Returns (trace_id, parent_id) or (None, None).
         """
-        val = carrier.get("traceparent")
-        if not val:
-            val = next((value for name, value in carrier.items()
-                        if name.lower() == "traceparent" and value), None)
-        if not val or not isinstance(val, str):
+        values = [value for name, value in carrier.items()
+                  if name.lower() == "traceparent"]
+        # A traceparent identifies exactly one upstream context. Repeated
+        # case-insensitive headers cannot be resolved by dictionary order.
+        if len(values) != 1 or not isinstance(values[0], str) or not values[0]:
             return None, None
+        val = values[0]
         parts = val.strip().split("-")
         if len(parts) < 4:
             return None, None
