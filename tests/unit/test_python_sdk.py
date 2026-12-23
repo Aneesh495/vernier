@@ -147,6 +147,17 @@ class TestVernierPythonSDK(unittest.TestCase):
                     (trace, parent),
                 )
 
+    def test_w3c_duplicate_case_variants_are_ambiguous(self):
+        first = f"00-{'1' * 32}-{'2' * 16}-01"
+        second = f"00-{'3' * 32}-{'4' * 16}-01"
+        for carrier in (
+            {"traceparent": first, "Traceparent": second},
+            {"TRACEPARENT": first, "TraceParent": first},
+            {"traceparent": "", "TraceParent": second},
+        ):
+            with self.subTest(carrier=carrier):
+                self.assertEqual(self.tracer.extract_w3c(carrier), (None, None))
+
     def test_w3c_invalid_v00_context_is_ignored(self):
         trace, parent = "1" * 32, "2" * 16
         for header in (
