@@ -133,6 +133,8 @@ class VernierTracer:
 
         self._queue: queue.Queue[Span] = queue.Queue(maxsize=10000)
         self._stop_event = threading.Event()
+        # Finishing a span is one state transition even if two threads race.
+        self._finish_lock = threading.Lock()
         self._worker_thread: Optional[threading.Thread] = None
 
         if not self.disabled:
@@ -182,21 +184,22 @@ class VernierTracer:
         status_message: str = ""
     ) -> None:
         """Completes and enqueues a span only the first time."""
-        if span.end_time != 0:
-            return
-        now_ns = _current_time_nanos()
-        span.end_time = now_ns
-        span.duration = max(0, now_ns - span.start_time)
-        if status_code:
-            span.set_status(status_code, status_message)
-        elif span.status_code == "UNSET":
-            span.set_status("OK")
-
-        if not self.disabled:
-            try:
-                self._queue.put_nowait(span)
-            except queue.Full:
-                logger.warning("Vernier export queue is full; dropping span.")
+        with self._finish_lock:
+            if span.end_time != 0:
+                return
+            now_ns = _current_time_nanos()
+            span.end_time = now_ns
+            span.duration = max(0, now_ns - span.start_time)
+            if status_code:
+                span.set_status(status_code, status_message)
+            elif span.status_code == "UNSET":
+                span.set_status("OK")
+    
+            if not self.disabled:
+                try:
+                    self._queue.put_nowait(span)
+                except queue.Full:
+                    logger.warning("Vernier export queue is full; dropping span.")
 
     @contextmanager
     def span(
