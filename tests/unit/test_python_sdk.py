@@ -53,6 +53,37 @@ class TestVernierPythonSDK(unittest.TestCase):
         self.assertEqual(self.tracer._queue.qsize(), 1)
         self.assertIs(self.tracer._queue.get_nowait(), item)
 
+    def test_concurrent_finishing_exports_exactly_once(self):
+        import threading
+        self.tracer.disabled = False
+        self.addCleanup(setattr, self.tracer, "disabled", True)
+        item = self.tracer.start_span("concurrent")
+        first_clock = threading.Event()
+        second_clock = threading.Event()
+        def clock():
+            if threading.current_thread().name == "first-finisher":
+                first_clock.set()
+                second_clock.wait(0.2)
+                return item.start_time + 10
+            second_clock.set()
+            return item.start_time + 20
+
+        with patch("vernier.sdk.python.vernier_client._current_time_nanos", side_effect=clock):
+            first = threading.Thread(name="first-finisher", target=self.tracer.finish_span,
+                                     args=(item, "ERROR", "first"))
+            second = threading.Thread(name="second-finisher", target=self.tracer.finish_span,
+                                      args=(item, "OK", "second"))
+            first.start()
+            self.assertTrue(first_clock.wait(1))
+            second.start()
+            first.join(2)
+            second.join(2)
+        self.assertFalse(first.is_alive() or second.is_alive())
+        self.assertEqual(self.tracer._queue.qsize(), 1)
+        self.assertIs(self.tracer._queue.get_nowait(), item)
+        self.assertEqual(item.duration, 10)
+        self.assertEqual(item.status_message, "first")
+
     def test_flush_keeps_valid_spans_when_attributes_cannot_be_encoded(self):
         self.tracer.disabled = False
         self.addCleanup(setattr, self.tracer, "disabled", True)
