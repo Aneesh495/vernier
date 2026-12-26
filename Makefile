@@ -19,13 +19,13 @@ test: test-runner test-unit test-integration test-property test-python test-c
 # zero. Verify the actual runner rejects a deliberately failing fixture.
 test-runner:
 	@set -eu; \
-	fixture=$(mktemp -d "${TMPDIR:-/tmp}/vernier-runner.XXXXXX"); \
-	trap 'rm -rf "$fixture"' EXIT HUP INT TERM; \
-	printf '%s\n' '#lang racket/base' '(require rackunit)' '(test-case "positive control" (check-equal? 1 1))' > "$fixture/pass.rkt"; \
-	printf '%s\n' '#lang racket/base' '(require rackunit)' '(test-case "negative control" (check-equal? 1 2))' > "$fixture/fail.rkt"; \
-	$(RACO) test "$fixture/pass.rkt"; \
-	if $(RACO) test "$fixture/fail.rkt" > "$fixture/fail.log" 2>&1; then cat "$fixture/fail.log"; exit 1; fi; \
-	grep -F 'negative control' "$fixture/fail.log"; \
+	fixture=$$(mktemp -d "$${TMPDIR:-/tmp}/vernier-runner.XXXXXX"); \
+	trap 'rm -rf "$$fixture"' EXIT HUP INT TERM; \
+	printf '%s\n' '#lang racket/base' '(require rackunit)' '(test-case "positive control" (check-equal? 1 1))' > "$$fixture/pass.rkt"; \
+	printf '%s\n' '#lang racket/base' '(require rackunit)' '(test-case "negative control" (check-equal? 1 2))' > "$$fixture/fail.rkt"; \
+	$(RACO) test "$$fixture/pass.rkt"; \
+	if $(RACO) test "$$fixture/fail.rkt" > "$$fixture/fail.log" 2>&1; then cat "$$fixture/fail.log"; exit 1; fi; \
+	grep -F 'negative control' "$$fixture/fail.log"; \
 	echo "Racket runner rejected the intentional RackUnit failure."
 
 test-unit:
