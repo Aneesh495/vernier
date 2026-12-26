@@ -102,3 +102,13 @@
   
   (check-true (< false-positives 30)
               (format "False positive count (~a/1000) must adhere to theoretical bound" false-positives)))
+
+(test-case "Histogram population variance preserves representable dispersion at high offsets"
+  (define origin 4503599627370496.0)
+  (for ([xs (list (list origin (+ origin 1.0) (+ origin 2.0))
+                  (list (+ origin 2.0) origin (+ origin 1.0))
+                  '(0.0 1.0 2.0))])
+    (define h (for/fold ([h (make-latency-histogram)]) ([x xs]) (histogram-insert h x)))
+    (check-= (histogram-variance h) (/ 2.0 3.0) 1e-12)
+    (check-= (histogram-stddev h) (sqrt (/ 2.0 3.0)) 1e-12)
+    (check-equal? (latency-histogram-total-count h) 3)))
