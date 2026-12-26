@@ -31,21 +31,21 @@ test-unit:
 	@echo "--> Running Racket Unit Tests..."
 	@for f in tests/unit/test_*.rkt; do \
 		echo "    Executing $$f"; \
-		$(RACKET) tools/run-rackunit.rkt "$f" || exit 1; \
+		$(RACKET) tools/run-rackunit.rkt "$$f" || exit 1; \
 	done
 
 test-integration:
 	@echo "--> Running End-to-End Pipeline Integration Tests..."
 	@for f in tests/integration/test_*.rkt; do \
 		echo "    Executing $$f"; \
-		$(RACKET) tools/run-rackunit.rkt "$f" || exit 1; \
+		$(RACKET) tools/run-rackunit.rkt "$$f" || exit 1; \
 	done
 
 test-property:
 	@echo "--> Running Property-Based Invariant Tests..."
 	@for f in tests/property/test_*.rkt; do \
 		echo "    Executing $$f"; \
-		$(RACKET) tools/run-rackunit.rkt "$f" || exit 1; \
+		$(RACKET) tools/run-rackunit.rkt "$$f" || exit 1; \
 	done
 
 test-python:
