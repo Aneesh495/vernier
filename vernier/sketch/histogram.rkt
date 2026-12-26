@@ -60,8 +60,8 @@
   (latency-histogram bounds
                      (make-vector num-buckets 0)
                      0
-                     0.0
-                     0.0))
+                     0
+                     0))
 
 ;; Binary search for bucket index
 (define (find-bucket-index bounds val)
@@ -76,14 +76,19 @@
 
 ;; Functional insertion into histogram
 (define (histogram-insert h val)
+  ;; Accumulate the exact represented binary input, not a rounded square.
+  ;; Racket's exact arithmetic preserves small variation at large offsets.
+  (unless (rational? val)
+    (raise-argument-error 'histogram-insert "finite real" val))
+  (define exact-val (inexact->exact val))
   (define idx (find-bucket-index (latency-histogram-boundaries h) val))
   (define new-counts (vector-copy (latency-histogram-counts h)))
   (vector-set! new-counts idx (add1 (vector-ref new-counts idx)))
   (latency-histogram (latency-histogram-boundaries h)
                      new-counts
                      (add1 (latency-histogram-total-count h))
-                     (+ (latency-histogram-sum-val h) val)
-                     (+ (latency-histogram-sum-squares h) (* val val))))
+                     (+ (latency-histogram-sum-val h) exact-val)
+                     (+ (latency-histogram-sum-squares h) (* exact-val exact-val))))
 
 ;; Mutable in-place update wrapper
 (define (histogram-insert! box-h val)
@@ -92,15 +97,16 @@
 (define (histogram-mean h)
   (if (zero? (latency-histogram-total-count h))
       0.0
-      (/ (latency-histogram-sum-val h) (latency-histogram-total-count h))))
+      (exact->inexact (/ (latency-histogram-sum-val h) (latency-histogram-total-count h)))))
 
 (define (histogram-variance h)
   (define n (latency-histogram-total-count h))
   (if (<= n 1)
       0.0
-      (let* ([mean (histogram-mean h)]
-             [var (- (/ (latency-histogram-sum-squares h) n) (* mean mean))])
-        (max 0.0 var))))
+      ;; Divide only once, after subtraction in the exact moment domain.
+      (let* ([sum (latency-histogram-sum-val h)]
+             [var (/ (- (* n (latency-histogram-sum-squares h)) (* sum sum)) (* n n))])
+        (exact->inexact (max 0 var)))))
 
 (define (histogram-stddev h)
   (sqrt (histogram-variance h)))

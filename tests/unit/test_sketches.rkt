@@ -112,3 +112,7 @@
     (check-= (histogram-variance h) (/ 2.0 3.0) 1e-12)
     (check-= (histogram-stddev h) (sqrt (/ 2.0 3.0)) 1e-12)
     (check-equal? (latency-histogram-total-count h) 3)))
+
+(test-case "Histogram rejects non-finite moment inputs"
+  (for ([x (list +inf.0 -inf.0 +nan.0)])
+    (check-exn exn:fail:contract? (lambda () (histogram-insert (make-latency-histogram) x)))))
