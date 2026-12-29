@@ -5,6 +5,7 @@
 ;;; critical path analysis, and structural trace differencing.
 
 (require rackunit
+         racket/list
          racket/set
          "../../vernier/core/id.rkt"
          "../../vernier/core/span.rkt"
@@ -230,3 +231,28 @@
       (check-equal? (eq? (critical-segment-segment-type (car owning)) 'wait)
                     uncovered-interior?)))
   (displayln "Contained interval oracle: 1296 ordered pairs, 10368 unit cells."))
+
+(test-case "Equal-finish ties and output ordering are independent of synthetic input order"
+  (define tid (make-trace-id))
+  (define root (make-span #:trace-id tid #:span-id "0000000000000001"
+                         #:name "Root" #:service-name "root"
+                         #:start-time 0 #:end-time 10))
+  (define (child id name start end parent)
+    (make-span #:trace-id tid #:span-id id #:parent-id parent
+               #:name name #:service-name name #:start-time start #:end-time end))
+  ;; A and B have identical times; C starts later, all finish at 8.
+  ;; The branch choice is a reproducible tie-break, not causal proof.
+  (define a (child "0000000000000002" "a" 2 8 "0000000000000001"))
+  (define b (child "0000000000000003" "b" 2 8 "0000000000000001"))
+  (define c (child "0000000000000004" "c" 3 8 "0000000000000001"))
+  (define nested (child "0000000000000005" "nested" 2 6 "0000000000000002"))
+  (define expected (analyze-critical-path (make-trace (list root a b c nested))))
+  (check-equal? (map span-span-id (critical-path-result-critical-spans expected))
+                '("0000000000000001" "0000000000000002" "0000000000000005"))
+  (check-equal? (critical-path-result-critical-duration expected) 10)
+  (check-equal? (map service-attribution-service-name
+                     (critical-path-result-attributions expected))
+                '("a" "nested" "root"))
+  (for ([order (in-list (permutations (list root a b c nested)))])
+    (check-equal? (analyze-critical-path (make-trace order)) expected))
+  (displayln "Contained tie oracle: 120 permutations produce the identical result."))
