@@ -256,3 +256,37 @@
   (for ([order (in-list (permutations (list root a b c nested)))])
     (check-equal? (analyze-critical-path (make-trace order)) expected))
   (displayln "Contained tie oracle: 120 permutations produce the identical result."))
+
+(test-case "Deep contained chain retains exact interval partition and attribution"
+  (define tid (make-trace-id))
+  (define depth 400)
+  (define (sid i) (number->string (+ 1000000000000000 i)))
+  (define (svc i) (format "level-~a" i))
+  (define spans
+    (for/list ([i (in-range depth)])
+      (make-span #:trace-id tid #:span-id (sid i)
+                 #:parent-id (and (> i 0) (sid (- i 1)))
+                 #:name (svc i) #:service-name (svc i)
+                 #:start-time i #:end-time (- (* 2 depth) i))))
+  (define cp (analyze-critical-path (make-trace (reverse spans))))
+  (define segments (critical-path-result-segments cp))
+  (check-equal? (critical-path-result-critical-duration cp) (* 2 depth))
+  (check-equal? (length segments) (- (* 2 depth) 1))
+  (check-equal? (map span-span-id (critical-path-result-critical-spans cp))
+                (map sid (range depth)))
+  ;; Each level has one unit at each end, except the leaf whose two
+  ;; units are contiguous. Compare every cell to that independent formula.
+  (for ([cell (in-range (* 2 depth))])
+    (define owner (min cell (- (* 2 depth) 1 cell)))
+    (define found
+      (findf (lambda (seg)
+               (<= (critical-segment-start-time seg) cell
+                   (- (critical-segment-end-time seg) 1)))
+             segments))
+    (check-not-false found)
+    (check-equal? (critical-segment-span-id found) (sid owner))
+    (check-equal? (critical-segment-segment-type found) 'compute))
+  (check-equal? (length (critical-path-result-attributions cp)) depth)
+  (for ([attr (in-list (critical-path-result-attributions cp))])
+    (check-equal? (service-attribution-critical-duration attr) 2))
+  (displayln "Contained chain oracle: 400 levels, 799 disjoint segments, 800 cells."))

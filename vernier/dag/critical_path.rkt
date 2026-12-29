@@ -1,8 +1,8 @@
 #lang racket/base
 
 ;;; vernier/dag/critical_path.rkt
-;;; Dynamic programming critical path analysis on distributed execution DAGs.
-;;; Deconstructs concurrent asynchronous spans into exact bottleneck chains.
+;;; Deterministic interval ownership and selected branch accounting.
+;;; The contained synthetic tree contract is described in docs/critical-path.md.
 
 (require racket/contract
          racket/list
@@ -116,7 +116,7 @@
 ;; Decomposes the critical path into contiguous non-overlapping segments
 ;; distinguishing between local compute time and downstream wait time.
 (define (decompose-critical-segments g root-span)
-  (define (process-span s)
+  (define (process-span s accumulated)
     (define sid (span-span-id s))
     (define svc (span-service-name s))
     (define name (span-name s))
@@ -126,12 +126,16 @@
     (define child-ids (hash-ref (trace-dag-adj-out g) sid '()))
     (if (null? child-ids)
         ;; Leaf span: entirely compute
-        (list (critical-segment sid svc name s-start s-end (- s-end s-start) 'compute))
+        (cons (critical-segment sid svc name s-start s-end (- s-end s-start) 'compute)
+              accumulated)
         (let* ([children (sort (map (lambda (cid) (hash-ref (trace-dag-nodes g) cid)) child-ids)
                                span-start-before?)]
                [child-segments
-                ;; Decompose each child
-                (apply append (map process-span children))]
+                ;; Thread a shared immutable list through the walk. Appending
+                ;; every descendant list at each ancestor is quadratic on
+                ;; a deep contained chain. The final partition sorts output.
+                (for/fold ([acc accumulated]) ([child (in-list children)])
+                  (process-span child acc))]
                ;; Time before first child started is parent's local compute
                [first-child (first children)]
                [prefix-dur (- (span-start-time first-child) s-start)]
@@ -171,9 +175,9 @@
                     (list (critical-segment sid svc (string-append name " [post-process]")
                                            last-finish s-end suffix-dur 'compute))
                     '())])
-          (append prefix-seg child-segments interior-gaps suffix-seg))))
+          (append prefix-seg interior-gaps suffix-seg child-segments))))
   
-  (define raw-segments (process-span root-span))
+  (define raw-segments (process-span root-span '()))
   ;; Ignore zero-length intervals before resolving overlaps.
   (filter (lambda (seg) (> (critical-segment-duration seg) 0)) raw-segments))
 
