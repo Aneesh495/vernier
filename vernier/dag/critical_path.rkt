@@ -125,6 +125,29 @@
                     (list (critical-segment sid svc (string-append name " [pre-dispatch]")
                                            s-start (span-start-time first-child) prefix-dur 'compute))
                     '())]
+               ;; The complement between contained children is wall-clock
+               ;; time with no child attribution. Do not infer CPU activity
+               ;; or repair clock skew from these missing observations.
+               [interior-gaps
+                (if (andmap (lambda (c)
+                              (and (<= s-start (span-start-time c))
+                                   (<= (span-end-time c) s-end)))
+                            children)
+                    (let-values ([(gaps ignored)
+                                  (for/fold ([gaps '()] [covered-end (span-end-time first-child)])
+                                            ([c (in-list (cdr children))])
+                                    (define next-start (span-start-time c))
+                                    (values
+                                     (if (< covered-end next-start)
+                                         (cons (critical-segment
+                                                sid svc (string-append name " [unattributed gap]")
+                                                covered-end next-start
+                                                (- next-start covered-end) 'wait)
+                                               gaps)
+                                         gaps)
+                                     (max covered-end (span-end-time c))))])
+                      (reverse gaps))
+                    '())]
                ;; Time after last child finished is parent's post-processing compute
                [last-finish (apply max (map span-end-time children))]
                [suffix-dur (- s-end last-finish)]
@@ -133,7 +156,7 @@
                     (list (critical-segment sid svc (string-append name " [post-process]")
                                            last-finish s-end suffix-dur 'compute))
                     '())])
-          (append prefix-seg child-segments suffix-seg))))
+          (append prefix-seg child-segments interior-gaps suffix-seg))))
   
   (define raw-segments (process-span root-span))
   ;; Ignore zero-length intervals before resolving overlaps.
