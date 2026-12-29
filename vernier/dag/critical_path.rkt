@@ -54,6 +54,19 @@
                               attributions)
   #:transparent)
 
+;; Stable order for the declared synthetic contained-tree model.
+(define (span-start-before? a b)
+  (or (< (span-start-time a) (span-start-time b))
+      (and (= (span-start-time a) (span-start-time b))
+           (string<? (span-span-id a) (span-span-id b)))))
+
+;; Latest finish wins; for equal finish choose earlier start, then lexical ID.
+;; This is a stable display/ownership convention, not a causal inference.
+(define (span-finish-before? a b)
+  (or (> (span-end-time a) (span-end-time b))
+      (and (= (span-end-time a) (span-end-time b))
+           (span-start-before? a b))))
+
 ;; Analyzes the causal execution graph and determines the critical path
 (define (analyze-critical-path tr)
   (define g (trace->dag tr))
@@ -67,7 +80,7 @@
              [critical-span-list
               (sort (filter (lambda (s) (set-member? critical-sid-set (span-span-id s)))
                             (trace-record-spans tr))
-                    < #:key span-start-time)]
+                    span-start-before?)]
              [segments (disjoint-critical-segments (decompose-critical-segments g root)
                                                    critical-sid-set)]
              [crit-dur (for/sum ([seg (in-list segments)]) (critical-segment-duration seg))]
@@ -92,7 +105,9 @@
         (map (lambda (cid) (hash-ref (trace-dag-nodes g) cid)) children-ids))
       ;; Select the child that determined the parent's completion
       (define bottleneck-child
-        (first (sort children-spans > #:key span-end-time)))
+        (for/fold ([best (first children-spans)])
+                  ([candidate (in-list (cdr children-spans))])
+          (if (span-finish-before? candidate best) candidate best)))
       (set-add! critical-set (span-span-id bottleneck-child))
       (walk (span-span-id bottleneck-child))))
   
@@ -113,7 +128,7 @@
         ;; Leaf span: entirely compute
         (list (critical-segment sid svc name s-start s-end (- s-end s-start) 'compute))
         (let* ([children (sort (map (lambda (cid) (hash-ref (trace-dag-nodes g) cid)) child-ids)
-                               < #:key span-start-time)]
+                               span-start-before?)]
                [child-segments
                 ;; Decompose each child
                 (apply append (map process-span children))]
@@ -231,7 +246,8 @@
                   (lambda (acc) (+ acc (critical-segment-duration seg)))
                   0))
   
-  (for/list ([(svc dur) (in-hash service-totals)])
+  (for/list ([svc (in-list (sort (hash-keys service-totals) string<?))])
+    (define dur (hash-ref service-totals svc))
     (define pct (* (/ dur (max 1 total-duration)) 100.0))
     (service-attribution svc dur (round-to-2-decimals pct))))
 
