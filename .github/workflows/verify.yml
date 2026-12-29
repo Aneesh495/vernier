@@ -31,3 +31,14 @@ jobs:
           raco pkg install --scope user --copy --batch --no-setup --deps fail --name vernier "$src"
           cd "$RUNNER_TEMP"
           racket -l vernier/vernier -- --help | grep -F 'Usage: vernier <command>'
+          cp "$src/tools/verify-contained-installed.rkt" "$RUNNER_TEMP/verify-contained-installed.rkt"
+          mv "$src" "$src.offline"
+          result="$(racket "$RUNNER_TEMP/verify-contained-installed.rkt")"
+          printf '%s\n' "$result"
+          module_path="$(printf '%s\n' "$result" | head -n 1)"
+          test -f "$module_path"
+          case "$module_path" in
+            "$PLTUSERHOME"/*) ;;
+            *) echo "Expected module from isolated user package location" >&2; exit 1 ;;
+          esac
+          printf '%s\n' "$result" | grep -F 'Installed contained partition: exact duration, gap, attribution and 30 permutations.'
