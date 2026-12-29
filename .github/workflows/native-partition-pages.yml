@@ -1,0 +1,81 @@
+name: Vernier native contained interval Pages
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  native-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends racket
+          src="$(mktemp -d)"
+          git archive HEAD | tar -x -C "$src"
+          export PLTUSERHOME="$(mktemp -d)"
+          raco pkg install --scope user --copy --batch --no-setup --deps fail --name vernier "$src"
+          mkdir build-demo
+          cp pages-demo/index.html pages-demo/style.css pages-demo/app.js build-demo/
+          cp "$src/tools/capture-pages-partition.rkt" "$RUNNER_TEMP/capture-pages-partition.rkt"
+          mv "$src" "$src.offline"
+          source="$(git rev-parse HEAD)"
+          (cd "$RUNNER_TEMP" && racket capture-pages-partition.rkt "$source") > build-demo/capture.json
+          npm install --prefix pages-demo --no-save playwright@1.58.2
+          cd pages-demo && npx playwright install --with-deps chromium && cd ..
+          python3 -m http.server 8173 --directory build-demo >/tmp/vernier-pages.log 2>&1 &
+          for n in $(seq 1 20); do curl -fsS http://localhost:8173/ >/dev/null && break; sleep 1; done
+          node pages-demo/check.mjs build-demo/capture.json http://localhost:8173/
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'push'
+        with:
+          path: build-demo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-partition-receipt
+          path: build-demo/capture.json
+  deploy:
+    if: github.event_name == 'push'
+    needs: native-browser
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+  production-browser:
+    if: github.event_name == 'push'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-partition-receipt
+          path: build-demo
+      - run: |
+          npm install --prefix pages-demo --no-save playwright@1.58.2
+          cd pages-demo && npx playwright install --with-deps chromium && cd ..
+          for n in $(seq 1 25); do curl -fsS https://aneesh495.github.io/vernier/capture.json -o /tmp/live.json && cmp -s build-demo/capture.json /tmp/live.json && break; sleep 5; done
+          cmp build-demo/capture.json /tmp/live.json
+          node pages-demo/check.mjs build-demo/capture.json https://aneesh495.github.io/vernier/
