@@ -77,3 +77,19 @@ input permutations, including nested ownership. Existing overlapping
 sibling regressions remain in the standard test suite.
 
 No empirical speed or production latency guarantee is asserted here.
+
+## Construction cost for deep contained chains
+
+The decomposition threads one immutable list of segments through the tree.
+Appending the descendant list at every ancestor copies all descendant list
+cells repeatedly. Keeping the accumulated list as the final argument of
+`append` instead copies only the current parent's new segments. For a
+400-node chain with two boundary segments per internal node, the old
+construction copies 159,600 list cells in its final append operations;
+the revised construction copies 798. This is an analytical count of those
+list operations, not a measured wall-time speedup or a bound on every
+other part of the analysis. Sorting and overlap resolution still follow.
+
+A native 400-level synthetic chain is checked against an independent
+unit-cell ownership formula: 799 positive, disjoint pieces, 800 covered
+cells, and exactly two ticks attributed to each level.
