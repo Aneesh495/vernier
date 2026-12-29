@@ -164,3 +164,31 @@
   (check-equal? (length (trace-diff-result-added-in-b d)) 1)
   (check-equal? (length (trace-diff-result-removed-in-b d)) 0)
   (check-true (> (trace-diff-result-total-duration-delta d) 0)))
+
+(test-case "Contained disjoint siblings conserve parent wall time including the unobserved gap"
+  (define tid (make-trace-id))
+  (define root (make-span #:trace-id tid #:span-id "0000000000000001"
+                         #:name "Parent" #:service-name "parent"
+                         #:start-time 100 #:end-time 500))
+  (define early (make-span #:trace-id tid #:span-id "0000000000000002"
+                          #:parent-id "0000000000000001"
+                          #:name "Early" #:service-name "left"
+                          #:start-time 120 #:end-time 200))
+  (define late (make-span #:trace-id tid #:span-id "0000000000000003"
+                         #:parent-id "0000000000000001"
+                         #:name "Late" #:service-name "right"
+                         #:start-time 300 #:end-time 420))
+  (define cp (analyze-critical-path (make-trace (list root early late))))
+  (check-equal? (critical-path-result-critical-duration cp) 400)
+  (define (shape seg)
+    (list (critical-segment-service-name seg)
+          (critical-segment-start-time seg)
+          (critical-segment-end-time seg)
+          (critical-segment-segment-type seg)))
+  (check-equal? (map shape (critical-path-result-segments cp))
+                '(("parent" 100 120 compute) ("left" 120 200 compute)
+                  ("parent" 200 300 wait) ("right" 300 420 compute)
+                  ("parent" 420 500 compute)))
+  (check-equal? (for/sum ([a (in-list (critical-path-result-attributions cp))])
+                  (service-attribution-critical-duration a))
+                400))
