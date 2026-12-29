@@ -192,3 +192,41 @@
   (check-equal? (for/sum ([a (in-list (critical-path-result-attributions cp))])
                   (service-attribution-critical-duration a))
                 400))
+
+(test-case "Contained interval partition matches every two-child unit-cell oracle"
+  ;; Synthetic integer grid only. Each nonempty interval is half open.
+  (define tid (make-trace-id))
+  (define root (make-span #:trace-id tid #:span-id "0000000000000001"
+                         #:name "Parent" #:service-name "parent"
+                         #:start-time 0 #:end-time 8))
+  (define intervals
+    (for*/list ([start (in-range 8)] [end (in-range (+ start 1) 9)])
+      (cons start end)))
+  (define (child id name interval)
+    (make-span #:trace-id tid #:span-id id
+               #:parent-id "0000000000000001"
+               #:name name #:service-name name
+               #:start-time (car interval) #:end-time (cdr interval)))
+  (define (covers? interval cell)
+    (<= (car interval) cell (- (cdr interval) 1)))
+  (for* ([a (in-list intervals)] [b (in-list intervals)])
+    (define cp
+      (analyze-critical-path
+       (make-trace (list root (child "0000000000000002" "left" a)
+                         (child "0000000000000003" "right" b)))))
+    (define segments (critical-path-result-segments cp))
+    (check-equal? (critical-path-result-critical-duration cp) 8)
+    (for ([cell (in-range 8)])
+      (define owning
+        (filter (lambda (s)
+                  (<= (critical-segment-start-time s) cell
+                      (- (critical-segment-end-time s) 1)))
+                segments))
+      (check-equal? (length owning) 1)
+      (define uncovered-interior?
+        (and (<= (min (car a) (car b)) cell)
+             (< cell (max (cdr a) (cdr b)))
+             (not (covers? a cell)) (not (covers? b cell))))
+      (check-equal? (eq? (critical-segment-segment-type (car owning)) 'wait)
+                    uncovered-interior?)))
+  (displayln "Contained interval oracle: 1296 ordered pairs, 10368 unit cells."))
