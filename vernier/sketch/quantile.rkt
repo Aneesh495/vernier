@@ -25,6 +25,7 @@
   [dd-sketch-insert (-> dd-sketch? real? dd-sketch?)]
   [dd-sketch-insert! (-> (box/c dd-sketch?) real? void?)]
   [dd-sketch-quantile (-> dd-sketch? (real-in 0.0 1.0) (or/c real? #f))]
+  [dd-sketch-quantiles (-> dd-sketch? (listof (real-in 0.0 1.0)) (listof (or/c real? #f)))]
   [dd-sketch-merge (-> dd-sketch? dd-sketch? dd-sketch?)]
   [dd-sketch-mean (-> dd-sketch? real?)]
   [dd-sketch-min (-> dd-sketch? (or/c real? #f))]
@@ -113,6 +114,39 @@
                    (if (>= new-accum target-rank)
                        (index->val idx (dd-sketch-gamma sk))
                        (search (cdr indices) new-accum)))))))]))
+
+;; Share one ordered bucket sweep across a batch, preserving scalar rank,
+;; edge and empty-sketch behavior and the caller's requested result order.
+(define (dd-sketch-quantiles sk qs)
+  (define total (dd-sketch-count sk))
+  (define answer (make-vector (length qs) #f))
+  (define requests
+    (for/fold ([pending '()]) ([q (in-list qs)] [i (in-naturals)])
+      (cond
+        [(zero? total) pending]
+        [(<= q 0.0) (vector-set! answer i (dd-sketch-min-val sk)) pending]
+        [(>= q 1.0) (vector-set! answer i (dd-sketch-max-val sk)) pending]
+        [else
+         (define rank (- (exact-ceiling (* q total)) (dd-sketch-zero-count sk)))
+         (if (<= rank 0)
+             (begin (vector-set! answer i 0.0) pending)
+             (cons (cons rank i) pending))])))
+  (unless (null? requests)
+    (define buckets (dd-sketch-positive-buckets sk))
+    (define remaining (sort (hash-keys buckets) <))
+    (define accum 0)
+    (define selected (dd-sketch-max-val sk))
+    (for ([req (in-list (sort requests < #:key car))])
+      (let advance ()
+        (when (and (< accum (car req)) (pair? remaining))
+          (define idx (car remaining))
+          (set! remaining (cdr remaining))
+          (set! accum (+ accum (hash-ref buckets idx)))
+          (set! selected (index->val idx (dd-sketch-gamma sk)))
+          (advance)))
+      (vector-set! answer (cdr req)
+                   (if (>= accum (car req)) selected (dd-sketch-max-val sk)))))
+  (vector->list answer))
 
 ;; Merges two DDSketches with compatible alpha parameters
 (define (dd-sketch-merge sk1 sk2)

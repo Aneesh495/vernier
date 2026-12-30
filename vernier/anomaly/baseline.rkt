@@ -64,9 +64,10 @@
   (define new-m2 (+ (operation-baseline-m2 base) (* delta delta2)))
   
   (define new-sketch (dd-sketch-insert (operation-baseline-sketch base) duration-nanos))
-  (define p50 (or (dd-sketch-quantile new-sketch 0.50) duration-nanos))
-  (define p90 (or (dd-sketch-quantile new-sketch 0.90) duration-nanos))
-  (define p99 (or (dd-sketch-quantile new-sketch 0.99) duration-nanos))
+  (define qs (dd-sketch-quantiles new-sketch '(0.50 0.90 0.99)))
+  (define p50 (or (list-ref qs 0) duration-nanos))
+  (define p90 (or (list-ref qs 1) duration-nanos))
+  (define p99 (or (list-ref qs 2) duration-nanos))
   
   (define old-child-mean (operation-baseline-mean-child-count base))
   (define new-child-mean (+ old-child-mean (/ (- child-count old-child-mean) n)))
