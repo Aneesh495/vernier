@@ -64,7 +64,7 @@
 
 ;; Maps a bucket index back to the representative median value
 (define (index->val idx gamma)
-  (* 0.5 (+ 1.0 gamma) (expt gamma idx)))
+  (* (/ (* 2.0 gamma) (+ 1.0 gamma)) (expt gamma idx)))
 
 ;; Functional insert of a numeric value into DDSketch
 (define (dd-sketch-insert sk v)
@@ -150,7 +150,8 @@
 
 ;; Merges two DDSketches with compatible alpha parameters
 (define (dd-sketch-merge sk1 sk2)
-  (unless (< (abs (- (dd-sketch-alpha sk1) (dd-sketch-alpha sk2))) 1e-6)
+  (unless (and (= (dd-sketch-gamma sk1) (dd-sketch-gamma sk2))
+               (= (dd-sketch-multiplier sk1) (dd-sketch-multiplier sk2)))
     (error 'dd-sketch-merge "Cannot merge sketches with differing alpha: ~a vs ~a"
            (dd-sketch-alpha sk1) (dd-sketch-alpha sk2)))
   (define merged-buckets
