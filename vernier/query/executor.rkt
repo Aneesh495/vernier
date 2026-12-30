@@ -152,9 +152,10 @@
     (for ([svc (in-list (trace-record-services tr))])
       (hash-update! svc-counts svc add1 0)))
   
-  (define p50 (dd-sketch-quantile sketch 0.50))
-  (define p90 (dd-sketch-quantile sketch 0.90))
-  (define p99 (dd-sketch-quantile sketch 0.99))
+  (define qs (dd-sketch-quantiles sketch '(0.50 0.90 0.99)))
+  (define p50 (list-ref qs 0))
+  (define p90 (list-ref qs 1))
+  (define p99 (list-ref qs 2))
   
   (define limited-traces (take (sort matched > #:key trace-record-start-time)
                                (min limit total)))

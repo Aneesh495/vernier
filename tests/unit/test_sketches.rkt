@@ -116,3 +116,17 @@
 (test-case "Histogram rejects non-finite moment inputs"
   (for ([x (list +inf.0 -inf.0 +nan.0)])
     (check-exn exn:fail:contract? (lambda () (histogram-insert (make-latency-histogram) x)))))
+
+(test-case "DDSketch shared rank sweep preserves repeated scalar queries"
+  (define qs '(0.99 0.0 0.50 0.01 1.0 0.50 0.90 1/3 0.75))
+  (for ([alpha '(0.01 0.001 0.05)])
+    (for ([n '(0 1 7 64 257)])
+      (define sk
+        (for/fold ([s (make-dd-sketch alpha)]) ([i (in-range n)])
+          (dd-sketch-insert s (if (= (modulo i 7) 0) 0.0
+                                   (+ 1.0 (modulo (* i 37) 997))))))
+      (check-equal? (dd-sketch-quantiles sk qs)
+                    (map (lambda (q) (dd-sketch-quantile sk q)) qs))
+      (check-equal? (dd-sketch-quantiles sk (reverse qs))
+                    (reverse (dd-sketch-quantiles sk qs)))
+      (check-equal? (dd-sketch-quantiles sk '()) '()))))
