@@ -130,3 +130,18 @@
       (check-equal? (dd-sketch-quantiles sk (reverse qs))
                     (reverse (dd-sketch-quantiles sk qs)))
       (check-equal? (dd-sketch-quantiles sk '()) '()))))
+
+(test-case "DDSketch representative honors relative error at lower bucket boundaries"
+  (for* ([alpha '(0.01 0.1 0.25)]
+         [x '(1.0 1.000001 1.01 2.0 10.0 0.125 0.03125 1024.0)])
+    (define sk (dd-sketch-insert (make-dd-sketch alpha) x))
+    (define scalar (dd-sketch-quantile sk 0.5))
+    (check-true (<= (/ (abs (- scalar x)) x) (+ alpha 1e-12))
+                (format "alpha=~a x=~a representative=~a" alpha x scalar))
+    (check-equal? (dd-sketch-quantiles sk '(0.5)) (list scalar))))
+
+(test-case "DDSketch refuses incompatible bucket layouts even at nearly equal alpha"
+  (define a (dd-sketch-insert (make-dd-sketch 0.01) 1000000.0))
+  (define b (dd-sketch-insert (make-dd-sketch 0.0100005) 1000000.0))
+  (check-exn exn:fail? (lambda () (dd-sketch-merge a b)))
+  (check-equal? (dd-sketch-count (dd-sketch-merge a a)) 2))
