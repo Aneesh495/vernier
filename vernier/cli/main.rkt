@@ -5,11 +5,13 @@
 ;;; Provides subcommands:
 ;;;   server    - Run the Vernier distributed tracing HTTP daemon and console
 ;;;   trace     - Inspect and render ASCII waterfall timeline for a trace ID
+;;;   diff      - Compare two local JSON span arrays
 ;;;   query     - Execute VQL query against a WAL or active traces
 ;;;   benchmark - Run high-throughput in-memory ingestion and DAG analysis benchmark
 ;;;   demo      - Launch synthetic microservices cluster simulation
 
-(require racket/cmdline
+(require json
+         racket/cmdline
          racket/string
          racket/list
          racket/format
@@ -19,6 +21,7 @@
          "../core/span.rkt"
          "../core/trace.rkt"
          "../dag/critical_path.rkt"
+         "../dag/diff.rkt"
          "../storage/engine.rkt"
          "../query/executor.rkt"
          "../profiler/waterfall.rkt"
@@ -130,6 +133,28 @@
         (storage-close! engine)
         0)))
 
+;; Bounded local JSON input; no daemon, WAL mutation or external requests.
+(define (read-trace-file path)
+  (when (> (file-size path) (* 8 1024 1024))
+    (error 'diff "input exceeds the 8 MiB limit"))
+  (call-with-input-file
+   path
+   (lambda (input)
+     (define data (read-json input))
+     (unless (and (list? data) (pair? data) (<= (length data) 100000) (andmap hash? data))
+       (error 'diff "expected a nonempty JSON array of at most 100000 spans"))
+     (unless (eof-object? (read-json input))
+       (error 'diff "unexpected trailing JSON value"))
+     (make-trace (map hash->span data)))))
+
+(define (run-diff baseline candidate)
+  (with-handlers ([exn:fail? (lambda (e) (eprintf "Error: ~a\n" (exn-message e)) 1)])
+    (define result (diff-traces/report (read-trace-file baseline) (read-trace-file candidate)))
+    ;; Materialize before writing, so failure does not emit a partial report.
+    (define output (jsexpr->string result))
+    (displayln output)
+    0))
+
 ;; Execute VQL query
 (define (run-query vql-str wal-dir)
   (define engine (make-storage-engine #:wal-dir wal-dir))
@@ -176,6 +201,7 @@
         (displayln "Commands:")
         (displayln "  server      Run HTTP daemon, REST API and Web Console")
         (displayln "  trace       Inspect and visualize a trace by ID")
+        (displayln "  diff        Compare two local JSON span arrays")
         (displayln "  query       Execute VQL query")
         (displayln "  benchmark   Run in-memory ingestion and analysis benchmark")
         (displayln "  demo        Run synthetic microservice cluster simulator")
@@ -224,6 +250,17 @@
                (run-trace-view tid wal-dir)
                (eprintf "Error: trace-id required\n"))]
           
+          [(diff)
+           (define baseline #f)
+           (define candidate #f)
+           (command-line
+            #:program "vernier diff"
+            #:argv sub-args
+            #:args (baseline-path candidate-path)
+            (set! baseline baseline-path)
+            (set! candidate candidate-path))
+           (run-diff baseline candidate)]
+
           [(query)
            (define wal-dir #f)
            (define vql-str #f)

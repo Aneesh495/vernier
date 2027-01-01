@@ -371,3 +371,17 @@
   (check-equal? (length (trace-diff-result-matched-spans kind-diff)) 0)
   (check-equal? (length (trace-diff-result-added-in-b kind-diff)) 1)
   (check-equal? (length (trace-diff-result-removed-in-b kind-diff)) 1))
+
+(test-case "Contextual report rejects quadratic path expansion without weakening compact diff"
+  (define tid (make-trace-id))
+  (define (sid i) (number->string (+ 1000000000000000 i)))
+  (define spans
+    (for/list ([i (in-range 500)])
+      (make-span #:trace-id tid #:span-id (sid i)
+                 #:parent-id (and (> i 0) (sid (sub1 i)))
+                 #:name "operation" #:service-name "worker"
+                 #:start-time i #:end-time (+ i 1))))
+  (define tr (make-trace spans))
+  (check-equal? (length (trace-diff-result-matched-spans (diff-traces tr tr))) 500)
+  (check-exn #rx"context expansion exceeds report limit"
+             (lambda () (diff-traces/report tr tr))))

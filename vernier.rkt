@@ -6,4 +6,5 @@
 (require racket/cmdline
          "vernier/cli/main.rkt")
 
-(run-cli (vector->list (current-command-line-arguments)))
+(define result (run-cli (vector->list (current-command-line-arguments))))
+(when (exact-integer? result) (exit result))

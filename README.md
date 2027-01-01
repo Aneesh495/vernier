@@ -375,3 +375,7 @@ make test
 ## License
 
 Vernier is open-source software licensed under the [MIT License](LICENSE).
+
+### Offline structural trace comparison
+
+Compare two local JSON span arrays without a server: `racket vernier.rkt diff baseline.json candidate.json`. The command emits exact observed duration changes and parent-scoped match contexts; see [format and limits](docs/trace-diff.md).
