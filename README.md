@@ -18,7 +18,7 @@
 
 In microservice architectures, end-to-end request latency is governed by intricate causal relationships. Parallel sub-operations, asynchronous job dispatch, cascading fanouts, and clock skew obscure the true performance bottlenecks. Standard APM systems treat spans as flat, isolated intervals and rely on simple duration sums, failing to pinpoint which specific operations actually delayed user requests.
 
-**Vernier** is an observability and distributed tracing engine built from first principles in Racket. It reconstructs multi-tier transactions into rigorous Directed Acyclic Graphs (DAGs), compensates for physical clock skew using causal convex hulls, computes the topological critical path using dynamic programming in linear time, detects structural latency anomalies (such as N+1 query loops and retry storms), and serves real-time flamegraphs and service topologies through an embedded zero-dependency web console.
+**Vernier** is an observability and distributed tracing engine built from first principles in Racket. It reconstructs multi-tier transactions into rigorous Directed Acyclic Graphs (DAGs), compensates for physical clock skew using causal convex hulls, computes a deterministic selected branch and disjoint observed wall-time partition for contained span trees, detects structural latency anomalies (such as N+1 query loops and retry storms), and serves real-time flamegraphs and service topologies through an embedded zero-dependency web console.
 
 ```
 [api-gateway]      [========================================] 185ms (Total Duration)
@@ -38,7 +38,7 @@ Optimization Insight: Accelerating catalog-service yields 0ms gain; optimizing s
 ## Key Highlights
 
 - **Causal Graph Reconstruction & Cycle Breaking**: Parses parent-child relationships into a directed execution graph $G = (V, E)$, verifies topological order via Kahn's algorithm, isolates distributed cycles with Tarjan's Strongly Connected Components algorithm, and compensates for clock drift using affine convex hull transformations.
-- **Topological Critical Path Decomposition**: Solves the longest-path dynamic program over the causal DAG in $O(|V| + |E|)$ time, decomposing end-to-end latency into critical vs. concurrent slack and computing exact percentage attributions per service.
+- **Interval Accounting and Structural Comparison**: Decomposes observed wall time using a deterministic contained-tree branch convention and compares repeated operations only within matched parent contexts. See [interval ownership](docs/critical-path.md) and [trace comparison](docs/trace-diff.md). Neither is a general causal longest-path or CPU-utilization proof.
 - **Bounded-Memory Streaming Sketches**:
   - **DDSketch**: Quantile estimator guaranteeing bounded relative error ($\alpha = 0.01$) over arbitrary latency distributions without storing raw samples.
   - **HyperLogLog**: Cardinality estimator with 64-bit MurmurHash3 avalanche mixing for tracking unique trace IDs and client IPs (< 2% error).
@@ -84,7 +84,7 @@ Optimization Insight: Accelerating catalog-service yields 0ms gain; optimizing s
                                                    +----------------------------------+
                                                                    |
                                                    +----------------------------------+
-                                                   |   Critical Path Analysis (DP)    |
+                                                   |   Contained Interval Analysis    |
                                                    |   (Longest Path over Span Nodes) |
                                                    +----------------------------------+
                                                                    |
@@ -280,7 +280,7 @@ vernier/
 ├── Makefile                      # Build, test, benchmark, and demo automation
 ├── docs/                         # Technical documentation & algorithm specifications
 │   ├── architecture.md           # System architecture & dataflow diagrams
-│   ├── critical-path.md          # Mathematical specification of critical path DP
+│   ├── critical-path.md          # Contained interval ownership and attribution
 │   ├── vql.md                    # Vernier Query Language reference manual
 │   └── storage.md                # WAL framing, ring buffer & inverted index
 ├── vernier/
@@ -294,7 +294,7 @@ vernier/
 │   │   ├── graph.rkt             # Causal DAG construction & Kahn topological sort
 │   │   ├── cycle.rkt             # Tarjan SCC & cycle breaking
 │   │   ├── clock_skew.rkt        # Convex hull clock skew compensation
-│   │   ├── critical_path.rkt     # Dynamic programming longest path engine
+│   │   ├── critical_path.rkt     # Selected branch and interval ownership
 │   │   └── diff.rkt              # Structural diffing between trace graphs
 │   ├── sketch/                   # Bounded-memory streaming probabilistic sketches
 │   │   ├── quantile.rkt          # DDSketch bounded relative error quantile estimator
