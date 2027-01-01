@@ -32,6 +32,7 @@ jobs:
           cd "$RUNNER_TEMP"
           racket -l vernier/vernier -- --help | grep -F 'Usage: vernier <command>'
           cp "$src/tools/verify-contained-installed.rkt" "$RUNNER_TEMP/verify-contained-installed.rkt"
+          cp "$src/tools/verify-local-diff-installed.rkt" "$RUNNER_TEMP/verify-local-diff-installed.rkt"
           mv "$src" "$src.offline"
           result="$(racket "$RUNNER_TEMP/verify-contained-installed.rkt")"
           printf '%s\n' "$result"
@@ -42,3 +43,4 @@ jobs:
             *) echo "Expected module from isolated user package location" >&2; exit 1 ;;
           esac
           printf '%s\n' "$result" | grep -F 'Installed contained partition: exact duration, gap, attribution and 30 permutations.'
+          racket "$RUNNER_TEMP/verify-local-diff-installed.rkt"

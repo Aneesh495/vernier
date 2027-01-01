@@ -7,6 +7,7 @@
 (require racket/contract
          racket/list
          racket/set
+         racket/math
          "../core/span.rkt"
          "../core/trace.rkt"
          "graph.rkt")
@@ -31,7 +32,8 @@
                              [divergence-summary string?])]
   
   ;; Comparison entrypoint
-  [diff-traces (-> trace-record? trace-record? trace-diff-result?)]))
+  [diff-traces (-> trace-record? trace-record? trace-diff-result?)]
+  [diff-traces/report (-> trace-record? trace-record? hash?)]))
 
 (struct span-diff (operation
                    service
@@ -105,7 +107,7 @@
 ;; Compare only groups under paired parents. An unmatched parent owns an
 ;; entirely unmatched subtree, rather than allowing its child to be compared
 ;; with an unrelated operation elsewhere in the trace.
-(define (diff-traces tr-a tr-b)
+(define (compare-traces tr-a tr-b on-match)
   (define id-a (trace-record-trace-id tr-a))
   (define id-b (trace-record-trace-id tr-b))
   (define g-a (validated-graph tr-a))
@@ -120,7 +122,7 @@
     (for ([s (in-list (forest-spans g-b b))])
       (set! added (cons s added))))
 
-  (define (compare-siblings a b)
+  (define (compare-siblings a b parent-path)
     (define map-a (group-siblings a))
     (define map-b (group-siblings b))
     (define signatures (sort (set->list (set-union (list->set (hash-keys map-a))
@@ -128,7 +130,8 @@
                              signature<?))
     (for ([sig (in-list signatures)])
       (let loop ([as (sort (hash-ref map-a sig '()) span-order<?)]
-                 [bs (sort (hash-ref map-b sig '()) span-order<?)])
+                 [bs (sort (hash-ref map-b sig '()) span-order<?)]
+                 [ordinal 0])
         (cond
           [(or (null? as) (null? bs)) (record-unmatched! as bs)]
           [else
@@ -140,18 +143,25 @@
              (if (eq? (span-status-code sa) (span-status-code sb))
                  #f
                  (cons (span-status-code sa) (span-status-code sb))))
-           (set! matched
-                 (cons (span-diff (span-name sa) (span-service-name sa) da db (- db da)
-                                  (and (not (zero? da)) (/ db (* 1.0 da))) stat-diff)
-                       matched))
-           (compare-siblings (children g-a sa) (children g-b sb))
-           (loop (cdr as) (cdr bs))]))))
+           (define difference
+             (span-diff (span-name sa) (span-service-name sa) da db (- db da)
+                        (and (not (zero? da)) (/ db (* 1.0 da))) stat-diff))
+           (define context
+             (cons (hash 'service (span-service-name sa)
+                         'operation (span-name sa)
+                         'kind (symbol->string (span-kind sa))
+                         'ordinal ordinal)
+                   parent-path))
+           (set! matched (cons difference matched))
+           (on-match sa sb difference context)
+           (compare-siblings (children g-a sa) (children g-b sb) context)
+           (loop (cdr as) (cdr bs) (add1 ordinal))]))))
 
   ;; A missing parent is not a root with known context. Keep the entire
   ;; orphan subtree unmatched; do not manufacture correspondence.
   (define-values (explicit-a orphan-a) (partition span-root? (roots g-a)))
   (define-values (explicit-b orphan-b) (partition span-root? (roots g-b)))
-  (compare-siblings explicit-a explicit-b)
+  (compare-siblings explicit-a explicit-b '())
   (record-unmatched! orphan-a orphan-b)
 
   (define dur-delta (- (trace-record-duration tr-b) (trace-record-duration tr-a)))
@@ -164,3 +174,57 @@
             (length removed)))
   
   (trace-diff-result id-a id-b (reverse matched) (reverse added) (reverse removed) dur-delta summary))
+
+;; Keep the compact legacy result allocation independent of serialized paths.
+(define (diff-traces tr-a tr-b)
+  (compare-traces tr-a tr-b (lambda (a b difference path) (void))))
+
+(define (span-reference s)
+  (hash 'span_id (span-span-id s)
+        'parent_id (or (span-parent-id s) 'null)
+        'service (span-service-name s)
+        'operation (span-name s)
+        'kind (symbol->string (span-kind s))
+        'start_nanos (span-start-time s)
+        'end_nanos (span-end-time s)
+        'status (symbol->string (span-status-code s))))
+
+;; JSON-compatible report for local inspection. Context ordinals are zero-
+;; based per identical sibling key; no attributes, events or links are copied.
+(define (diff-traces/report tr-a tr-b)
+  (define matches '())
+  (define context-items 0)
+  (define context-chars 0)
+  (define result
+    (compare-traces
+     tr-a tr-b
+     (lambda (a b difference path)
+       ;; A deeply nested report repeats ancestors; bound expansion before
+       ;; materializing paths so an input-sized tree cannot allocate n² JSON.
+       (set! context-items (+ context-items (length path)))
+       (set! context-chars
+             (+ context-chars
+                (for/sum ([step (in-list path)])
+                  (+ (string-length (hash-ref step 'service))
+                     (string-length (hash-ref step 'operation))
+                     (string-length (hash-ref step 'kind))))))
+       (when (or (> context-items 100000) (> context-chars 1000000))
+         (error 'diff-traces/report "context expansion exceeds report limit"))
+       (set! matches
+             (cons (hash 'context (reverse path)
+                         'baseline (span-reference a)
+                         'candidate (span-reference b)
+                         'duration_a_nanos (span-diff-duration-a difference)
+                         'duration_b_nanos (span-diff-duration-b difference)
+                         'delta_nanos (span-diff-duration-delta difference)
+                         'ratio (if (zero? (span-diff-duration-a difference))
+                                    'null
+                                    (let ([r (span-diff-ratio difference)])
+                                      (if (and (real? r) (not (infinite? r)) (not (nan? r))) r 'null))))
+                   matches)))))
+  (hash 'baseline_trace_id (trace-diff-result-trace-id-a result)
+        'candidate_trace_id (trace-diff-result-trace-id-b result)
+        'total_duration_delta_nanos (trace-diff-result-total-duration-delta result)
+        'matched (reverse matches)
+        'added (map span-reference (trace-diff-result-added-in-b result))
+        'removed (map span-reference (trace-diff-result-removed-in-b result))))
