@@ -1,7 +1,7 @@
 #lang racket/base
 ;; Fixed fictional contained intervals only. No capture, network or service discovery.
 (require racket/list racket/match json
-         vernier/vernier/core/span vernier/vernier/core/trace vernier/vernier/dag/critical_path)
+         vernier/vernier/core/span vernier/vernier/core/trace vernier/vernier/dag/critical_path vernier/vernier/dag/diff)
 (define tid "00000000000000000000000000000001")
 (define root-id "0000000000000001")
 (define (mk-span id name lo hi [parent #f])
@@ -60,8 +60,44 @@
                'end (critical-segment-end-time s) 'type (symbol->string (critical-segment-segment-type s))))
     'attributions (for/list ([a (in-list attrs)])
        (hasheq 'name (service-attribution-service-name a) 'duration (service-attribution-critical-duration a)))))
+;; Native trace comparison evidence: each fixture checks literal rows before
+;; serializing the same JSON report consumed by the browser.
+(define (diff-span tid id parent svc name lo hi [kind 'internal])
+  (make-span #:trace-id tid #:span-id id #:parent-id parent #:service-name svc
+             #:name name #:start-time lo #:end-time hi #:kind kind))
+(define da "00000000000000000000000000000002")
+(define db "00000000000000000000000000000003")
+(define (diff-case id a b expected-query expected-added expected-removed)
+  (define report (diff-traces/report (make-trace a) (make-trace b)))
+  (define matched (hash-ref report 'matched))
+  (define rows
+    (for/list ([row (in-list matched)]
+               #:when (equal? (hash-ref (hash-ref row 'baseline) 'operation) "query"))
+      (list (map (lambda (n) (hash-ref n 'operation)) (hash-ref row 'context))
+            (hash-ref row 'duration_a_nanos) (hash-ref row 'duration_b_nanos)
+            (hash-ref row 'delta_nanos) (hash-ref row 'ratio))))
+  (unless (equal? rows expected-query) (error 'diff-capture "~a: ~s" id rows))
+  (unless (and (equal? (map (lambda (s) (hash-ref s 'operation)) (hash-ref report 'added)) expected-added)
+               (equal? (map (lambda (s) (hash-ref s 'operation)) (hash-ref report 'removed)) expected-removed))
+    (error 'diff-capture "unmatched ~a" id))
+  (hasheq 'id id 'report report))
+(define (compare-fixture tid changed? renamed?)
+  (define (s id parent svc name lo hi) (diff-span tid id parent svc name lo hi))
+  (list (s "0000000000000001" #f "gateway" "request" 0 100)
+        (s "0000000000000002" "0000000000000001" "gateway" (if renamed? "checkout" "search") 0 50)
+        (s "0000000000000003" "0000000000000001" "gateway" "profile" 50 100)
+        (s "0000000000000004" "0000000000000002" "db" "query" 10 (if changed? 15 10))
+        (s "0000000000000005" "0000000000000003" "db" "query" 60 (if changed? 80 70))))
+(define comparisons
+  (list
+   (diff-case "context" (compare-fixture da #f #f) (reverse (compare-fixture db #t #f))
+              '((("request" "profile" "query") 10 20 10 2.0)
+                (("request" "search" "query") 0 5 5 null)) '() '())
+   (diff-case "replacement" (compare-fixture da #f #f) (reverse (compare-fixture db #t #t))
+              '((("request" "profile" "query") 10 20 10 2.0))
+              '("checkout" "query") '("search" "query"))))
 (define args (current-command-line-arguments))
 (unless (= (vector-length args) 1) (error 'usage "provide source SHA"))
 (write-json (hasheq 'schema "vernier-contained-v1" 'source (vector-ref args 0)
-                    'fixtures (map verify-case fixtures)))
+                    'fixtures (map verify-case fixtures) 'comparisons comparisons))
 (newline)
