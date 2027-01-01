@@ -290,3 +290,58 @@
   (for ([attr (in-list (critical-path-result-attributions cp))])
     (check-equal? (service-attribution-critical-duration attr) 2))
   (displayln "Contained chain oracle: 400 levels, 799 disjoint segments, 800 cells."))
+
+(test-case "Trace diff matches identical operations inside their own parent contexts"
+  (define (fixture tid flip? changed?)
+    (define (mk id name svc start end [parent #f])
+      (make-span #:trace-id tid #:span-id id #:name name #:service-name svc
+                 #:start-time start #:end-time end #:parent-id parent))
+    (define root (mk "0000000000000001" "root" "web" 0 300))
+    (define a (mk "0000000000000002" "alpha" "web" 0 150 "0000000000000001"))
+    (define b (mk "0000000000000003" "beta" "web" 150 300 "0000000000000001"))
+    (define ac (mk "0000000000000004" "query" "db" 10 (if changed? 30 20) "0000000000000002"))
+    (define bc (mk "0000000000000005" "query" "db" 160 260 "0000000000000003"))
+    (if flip? (list bc b ac a root) (list root a ac b bc)))
+  (define xs (fixture (make-trace-id) #f #f))
+  (define ys (fixture (make-trace-id) #t #t))
+  (define (pairs d)
+    (sort (for/list ([s (in-list (trace-diff-result-matched-spans d))]
+                     #:when (string=? (span-diff-operation s) "query"))
+            (list (span-diff-duration-a s) (span-diff-duration-b s)))
+          < #:key car))
+  (define expected (diff-traces (make-trace xs) (make-trace ys)))
+  (check-equal? (pairs expected) '((10 20) (100 100)))
+  (for ([order (in-list (permutations ys))])
+    (check-equal? (diff-traces (make-trace xs) (make-trace order)) expected)))
+
+(test-case "Trace diff does not match children across unmatched parents"
+  (define (fixture parent-name tid)
+    (list (make-span #:trace-id tid #:span-id "0000000000000001" #:name "root"
+                     #:service-name "web" #:start-time 0 #:end-time 100)
+          (make-span #:trace-id tid #:span-id "0000000000000002" #:parent-id "0000000000000001"
+                     #:name parent-name #:service-name "web" #:start-time 10 #:end-time 90)
+          (make-span #:trace-id tid #:span-id "0000000000000003" #:parent-id "0000000000000002"
+                     #:name "query" #:service-name "db" #:start-time 20 #:end-time 80)))
+  (define d (diff-traces (make-trace (fixture "old" (make-trace-id)))
+                         (make-trace (fixture "new" (make-trace-id)))))
+  (check-equal? (map span-diff-operation (trace-diff-result-matched-spans d)) '("root"))
+  (check-equal? (sort (map span-name (trace-diff-result-added-in-b d)) string<?) '("new" "query"))
+  (check-equal? (sort (map span-name (trace-diff-result-removed-in-b d)) string<?) '("old" "query")))
+
+(test-case "Repeated siblings pair by stable start and zero baseline has no ratio"
+  (define (fixture tid changed?)
+    (list (make-span #:trace-id tid #:span-id "0000000000000001" #:name "root"
+                     #:service-name "web" #:start-time 0 #:end-time 100)
+          (make-span #:trace-id tid #:span-id "0000000000000002" #:parent-id "0000000000000001"
+                     #:name "step" #:service-name "worker" #:start-time 10 #:end-time (if changed? 15 10))
+          (make-span #:trace-id tid #:span-id "0000000000000003" #:parent-id "0000000000000001"
+                     #:name "step" #:service-name "worker" #:start-time 20 #:end-time (if changed? 40 30))))
+  (define xs (fixture (make-trace-id) #f))
+  (define ys (fixture (make-trace-id) #t))
+  (define d (diff-traces (make-trace xs) (make-trace (reverse ys))))
+  (define steps (filter (lambda (s) (string=? (span-diff-operation s) "step"))
+                        (trace-diff-result-matched-spans d)))
+  (check-equal? (map span-diff-duration-a steps) '(0 10))
+  (check-equal? (map span-diff-duration-b steps) '(5 20))
+  (check-false (span-diff-ratio (first steps)))
+  (check-equal? (span-diff-ratio (second steps)) 2.0))
