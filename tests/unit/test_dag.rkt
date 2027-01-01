@@ -345,3 +345,29 @@
   (check-equal? (map span-diff-duration-b steps) '(5 20))
   (check-false (span-diff-ratio (first steps)))
   (check-equal? (span-diff-ratio (second steps)) 2.0))
+
+(test-case "Trace diff exposes missing parent context and rejects ambiguous forests"
+  (define tid (make-trace-id))
+  (define (mk id parent kind)
+    (make-span #:trace-id tid #:span-id id #:parent-id parent #:kind kind
+               #:name "same" #:service-name "svc" #:start-time 0 #:end-time 1))
+  (define root (mk "0000000000000001" #f 'server))
+  (define orphan (mk "0000000000000002" "0000000000000009" 'server))
+  (define child (mk "0000000000000003" "0000000000000002" 'client))
+  (define d (diff-traces (make-trace (list root orphan child)) (make-trace (list child orphan root))))
+  (check-equal? (length (trace-diff-result-matched-spans d)) 1)
+  (check-equal? (map span-span-id (trace-diff-result-added-in-b d))
+                '("0000000000000002" "0000000000000003"))
+  (check-equal? (map span-span-id (trace-diff-result-removed-in-b d))
+                '("0000000000000002" "0000000000000003"))
+  (check-exn #rx"duplicate span IDs"
+             (lambda () (diff-traces (make-trace (list root root)) (make-trace (list root)))))
+  (define c1 (mk "0000000000000004" "0000000000000005" 'internal))
+  (define c2 (mk "0000000000000005" "0000000000000004" 'internal))
+  (check-exn #rx"cyclic parent"
+             (lambda () (diff-traces (make-trace (list root c1 c2)) (make-trace (list root)))))
+  (define other-kind (mk "0000000000000006" #f 'client))
+  (define kind-diff (diff-traces (make-trace (list root)) (make-trace (list other-kind))))
+  (check-equal? (length (trace-diff-result-matched-spans kind-diff)) 0)
+  (check-equal? (length (trace-diff-result-added-in-b kind-diff)) 1)
+  (check-equal? (length (trace-diff-result-removed-in-b kind-diff)) 1))
