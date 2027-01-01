@@ -20,5 +20,13 @@ try{for(const viewport of [{width:1280,height:720},{width:375,height:812}]){
     for(const k of ["added","removed"])assert.deepEqual(await p.locator("#diff-"+k+" li[data-span]").evaluateAll(es=>es.map(e=>e.dataset.span)),result[k].map(x=>x.span_id));
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   }assert.deepEqual(errors,[]);await p.close();
+  for(const mode of ["unavailable","missing-comparison"]){
+    const bad=await browser.newPage({viewport});const faults=[];bad.on("pageerror",e=>faults.push(String(e)));
+    await bad.route("**/capture.json",route=>mode==="unavailable"?route.fulfill({status:503,body:"Unavailable"}):route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({schema:d.schema,source:d.source,fixtures:d.fixtures})}));
+    await bad.goto(url);await bad.getByText("Native evidence unavailable. Refresh to retry.").waitFor();
+    assert.equal(await bad.locator("#case").isDisabled(),true);assert.equal(await bad.locator("#comparison-case").isDisabled(),true);
+    assert.equal(await bad.locator("#intervals .row").count(),0);assert.equal(await bad.locator("#diff-rows .diff-row").count(),0);
+    assert.deepEqual(faults,[]);await bad.close();
+  }
 }}finally{await browser.close()}
-console.log("Vernier native ownership: 4 interval and 2 trace comparison fixtures, two viewports, native rows verified");
+console.log("Vernier native ownership: 4 interval and 2 trace comparison fixtures, two viewports, native rows verified, unavailable and incomplete receipt rejection");
