@@ -16,6 +16,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Install Racket
         run: |
           sudo apt-get update
@@ -25,8 +26,18 @@ jobs:
       - name: Smoke-test an installed source archive
         shell: bash
         run: |
+          set -euo pipefail
           src="$(mktemp -d)"
-          git archive HEAD | tar -x -C "$src"
+          mkdir -p "$RUNNER_TEMP/vernier-release"
+          git archive --format=tar HEAD | gzip -n > "$RUNNER_TEMP/vernier-release/vernier-0.1.0-source.tar.gz"
+          git archive --format=tar HEAD | gzip -n | cmp - "$RUNNER_TEMP/vernier-release/vernier-0.1.0-source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/vernier-release/vernier-0.1.0-source.tar.gz" -C "$src"
+          make -C "$src" test
+          git rev-parse HEAD > "$RUNNER_TEMP/vernier-release/SOURCE-COMMIT"
+          cd "$RUNNER_TEMP/vernier-release"
+          sha256sum vernier-0.1.0-source.tar.gz > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cd "$GITHUB_WORKSPACE"
           export PLTUSERHOME="$(mktemp -d)"
           raco pkg install --scope user --copy --batch --no-setup --deps fail --name vernier "$src"
           cd "$RUNNER_TEMP"
@@ -44,3 +55,72 @@ jobs:
           esac
           printf '%s\n' "$result" | grep -F 'Installed contained partition: exact duration, gap, attribution and 30 permutations.'
           racket "$RUNNER_TEMP/verify-local-diff-installed.rkt"
+
+      - name: Preserve tested source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: vernier-verified-source-preview
+          path: ${{ runner.temp }}/vernier-release
+          if-no-files-found: error
+
+  release-contextual-source-preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Publish verified Vernier contextual trace source preview')
+    needs: [verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vernier-verified-source-preview
+          path: release-input
+      - name: Verify and publish exact contextual trace source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          test "$(printf '%s\n' "$HEAD_MESSAGE" | head -n 1)" = 'Publish verified Vernier contextual trace source preview'
+          cd release-input
+          test "$(cat SOURCE-COMMIT)" = "$GITHUB_SHA"
+          test "$(wc -l < SHA256SUMS)" = 1
+          sha256sum -c SHA256SUMS
+          gzip -dc vernier-0.1.0-source.tar.gz > "$RUNNER_TEMP/vernier-source.tar"
+          test "$(git get-tar-commit-id < "$RUNNER_TEMP/vernier-source.tar")" = "$GITHUB_SHA"
+          tag=v0.1.0-source-preview.3
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo 'Release exists; refusing replacement.'
+            exit 1
+          fi
+          count=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq 'length')
+          if [ "$count" = 0 ]; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.type')" = commit
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha')" = "$GITHUB_SHA"
+          printf 'Verified source commit %s.\n\n' "$GITHUB_SHA" > release-notes.md
+          cat >> release-notes.md <<'EOF'
+          Source preview 3 includes contextual trace comparison and the contained
+          trace partition implementation. The native Racket CLI distinguishes
+          repeated operations by parent context and reports added subtrees,
+          removed subtrees and measured latency deltas. The extracted archive
+          passed the Racket, C and Python SDK suites, and the isolated installed
+          CLI passed contained partition and trace-diff controls.
+          Verify the download with `sha256sum -c SHA256SUMS`, extract, and run
+          `make test` with Racket, Python and a C compiler installed. See
+          the README for CLI usage. This is source only, not a registry
+          distribution, signed binary or production telemetry deployment.
+          EOF
+          gh release create "$tag" --repo "$GH_REPO" --verify-tag --prerelease \
+            --title "Vernier 0.1.0 source preview 3: contextual trace comparison" --notes-file release-notes.md \
+            vernier-0.1.0-source.tar.gz SHA256SUMS SOURCE-COMMIT
+          mkdir -p "$RUNNER_TEMP/release-check"
+          gh release download "$tag" --repo "$GH_REPO" --dir "$RUNNER_TEMP/release-check"
+          cmp SHA256SUMS "$RUNNER_TEMP/release-check/SHA256SUMS"
+          cmp SOURCE-COMMIT "$RUNNER_TEMP/release-check/SOURCE-COMMIT"
+          cmp vernier-0.1.0-source.tar.gz "$RUNNER_TEMP/release-check/vernier-0.1.0-source.tar.gz"
+          cd "$RUNNER_TEMP/release-check"
+          sha256sum -c SHA256SUMS
